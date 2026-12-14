@@ -38,3 +38,30 @@ Bản demo dùng một phản hồi model có sẵn để thử bước kiểm t
 ```
 
 `order_id` và `phone` nhận `null` khi thiếu thông tin. Bộ phân loại giữ số điện thoại dưới dạng chuỗi và cho model sửa tối đa hai lần nếu phản hồi sai schema. Task 2 kết thúc sau khi trả JSON phân loại. Tra cứu dữ liệu đơn và tồn kho thuộc Task 3.
+
+## Chạy hai tool tra cứu · Task 3
+
+Trạm Máy có 20 đơn hàng và 10 mẫu máy giả lập trong [`data/orders.json`](data/orders.json) và [`data/inventory.json`](data/inventory.json).
+
+| Tool | Tham số | Dữ liệu trả về |
+| --- | --- | --- |
+| `track_order` | `order_id`, gồm `TM` và 4 chữ số | Mã đơn, trạng thái và ngày giao dự kiến. Ngày dự kiến là `null` nếu chưa có. |
+| `check_stock` | `sku`, gồm `LT` hoặc `PC` và 2 chữ số | SKU, tên mẫu máy và số lượng còn trong kho. Số lượng `0` nghĩa là đã hết hàng. |
+
+Dùng `.venv-lab` đã cài thư viện ở Task 2 để gọi tool trực tiếp. Các lệnh này chạy offline, không cần cấu hình API.
+
+```powershell
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools track_order TM1001
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools check_stock LT01
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools check_stock LT02
+```
+
+Kết quả mẫu gồm `TM1001` đang giao (`in_transit`) với ngày dự kiến `2026-12-16`, `LT01` còn 4 chiếc và `LT02` còn 0 chiếc. Kết quả thành công có `ok: true` và `data`. Nhập `TM9999` để thử `NOT_FOUND` hoặc `TM12` để thử `INVALID_INPUT`. Khi có lỗi, tool trả `ok: false`, mã `error` và gợi ý `hint`. Mã `DATA_ERROR` báo dữ liệu mẫu có sự cố.
+
+Chạy riêng bộ test cho hai tool bằng lệnh sau.
+
+```powershell
+.\.venv-lab\Scripts\python.exe -m unittest discover -s tests -p "test_tools.py" -v
+```
+
+Task 4 sẽ nối hai tool này vào vòng lặp SAL để xử lý câu hỏi bằng ngôn ngữ tự nhiên.
