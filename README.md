@@ -64,4 +64,44 @@ Chạy riêng bộ test cho hai tool bằng lệnh sau.
 .\.venv-lab\Scripts\python.exe -m unittest discover -s tests -p "test_tools.py" -v
 ```
 
-Task 4 sẽ nối hai tool này vào vòng lặp SAL để xử lý câu hỏi bằng ngôn ngữ tự nhiên.
+## Chạy vòng lặp SAL · Task 4
+
+SAL dùng mẫu vòng lặp gọi model → gọi tool → gửi kết quả về model từ `s1_03_agent_loop.py` ở slide Buổi 1 trang 63. Điều kiện dừng khi lặp lấy từ `s1_04_stop_conditions.py` ở trang 75.
+
+Mỗi câu có tối đa **8 lần gọi model** mặc định, kể cả phân loại và lần sửa JSON. SAL chỉ cho gọi tool phù hợp với ý định và đúng mã trong câu khách gửi. Nếu model đề xuất cùng tool với cùng tham số đã chuẩn hóa lần thứ **3**, SAL dừng trước khi thực thi lần đó. Khi trả lời, SAL lấy trạng thái, ngày giao và số lượng từ kết quả tra cứu đã kiểm tra.
+
+### Chạy offline
+
+```powershell
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo order --trace
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo stock --trace
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo missing-order --trace
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo loop --trace
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo order --budget 2 --trace
+```
+
+| Kịch bản | Kết quả kỳ vọng |
+| --- | --- |
+| `order` | Tra `TM1001`, trả trạng thái đang giao, dừng `answered` sau 3 bước |
+| `stock` | Báo `LT01` còn 4 chiếc, dừng `answered` sau 3 bước |
+| `missing-order` | Hỏi mã đơn, dừng `needs_input` sau 1 bước |
+| `loop` | Chặn lần gọi tool thứ 3, dừng `loop_detected` sau 4 bước, gồm cả phân loại |
+| `order --budget 2` | Dừng `budget_exhausted` sau 2 bước |
+
+Hai kịch bản dừng bất thường trả mã thoát `1` để script có thể phát hiện. Dùng `--trace` để xem số bước, tool đã thực thi và lý do dừng.
+
+### Chạy với API trường
+
+Sau khi cấu hình `.env` như ở Task 2, gửi câu hỏi tiếng Việt bằng lệnh sau.
+
+```powershell
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli "Đơn TM1001 đang ở đâu?" --trace
+```
+
+Mặc định, SAL nhận đề xuất gọi tool dưới dạng JSON để dùng được với endpoint Chat Completions hỗ trợ văn bản. Nếu API trường hỗ trợ function calling gốc, chạy cùng lệnh với `--tool-mode native`.
+
+Chạy lại toàn bộ unit test sau khi sửa vòng lặp.
+
+```powershell
+.\.venv-lab\Scripts\python.exe -m unittest discover -s tests -v
+```

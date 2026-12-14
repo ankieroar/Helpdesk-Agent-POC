@@ -2,16 +2,14 @@
 
 import argparse
 import json
-import os
 import re
 import sys
 from collections.abc import Callable
-from pathlib import Path
 
-from dotenv import load_dotenv
-from openai import APIError, OpenAI
+from openai import APIError
 from pydantic import ValidationError
 
+from .model import ModelProtocolError, school_chat
 from .schemas import ORDER_ID_PATTERN, PHONE_PATTERN, IntentResult
 
 Completion = Callable[[str, str], str]
@@ -87,33 +85,16 @@ def main() -> int:
                 ),
             )
         else:
-            load_dotenv(Path(__file__).resolve().parents[1] / ".env")
-            variables = ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL")
-            settings = {name: os.getenv(name) for name in variables}
-            missing = [name for name, value in settings.items() if not value]
-            if missing:
-                parser.error("Thiếu cấu hình: " + ", ".join(missing))
-            with OpenAI(
-                api_key=settings["OPENAI_API_KEY"],
-                base_url=settings["OPENAI_BASE_URL"],
-                max_retries=0,
-                timeout=15.0,
-            ) as client:
+            with school_chat() as chat:
                 def complete(prompt: str, question: str) -> str:
-                    reply = client.chat.completions.create(
-                        model=settings["OPENAI_MODEL"],
-                        messages=[
-                            {"role": "system", "content": prompt},
-                            {"role": "user", "content": question},
-                        ],
-                        max_tokens=256,
-                    )
-                    if not reply.choices:
-                        return ""
-                    return reply.choices[0].message.content or ""
+                    reply = chat([
+                        {"role": "system", "content": prompt},
+                        {"role": "user", "content": question},
+                    ])
+                    return reply.content if not reply.tool_calls else ""
 
                 result = classify(args.question, complete)
-    except (ClassificationError, ValueError) as error:
+    except (ClassificationError, ModelProtocolError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     except APIError as error:
