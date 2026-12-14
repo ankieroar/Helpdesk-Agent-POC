@@ -12,96 +12,23 @@
 | Yêu cầu đổi hoặc trả hàng | Laptop trong đơn `TM1003` bị lỗi màn hình. Mình muốn đổi máy. |
 | Yêu cầu hoàn tiền | Mình muốn xin hoàn tiền cho đơn `TM1003`. |
 
-Lab Buổi 1 tập trung vào phân loại yêu cầu và tra cứu đơn hàng, tồn kho từ dữ liệu mẫu. Với câu hỏi chính sách hoặc yêu cầu đổi trả, hoàn tiền, luồng dự kiến của SAL là hướng dẫn khách liên hệ nhân viên.
+## Khởi động giao diện
 
-## Chạy bộ phân loại ý định · Task 2
-
-Dùng Python 3.12. Chạy các lệnh sau tại thư mục gốc của dự án bằng PowerShell.
+Mở PowerShell tại thư mục dự án với Python 3.12 và chạy các lệnh sau.
 
 ```powershell
 python -m venv .venv-lab
 .\.venv-lab\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv-lab\Scripts\python.exe -m helpdesk.classifier --demo
+.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.web
 ```
 
-Bản demo dùng một phản hồi model có sẵn để thử bước kiểm tra schema mà không cần khóa API. Kết quả mẫu gồm ba trường.
+Mở [SAL trên máy bạn](http://127.0.0.1:8000). Giao diện có hai nút ở đầu trang.
 
-```json
-{"intent":"order_status","order_id":"TM1001","phone":"0000000000"}
-```
-
-Để phân loại câu hỏi của bạn, tạo `.env` từ `.env.example` nếu chưa có. Điền `OPENAI_API_KEY`, `OPENAI_BASE_URL` và `OPENAI_MODEL` theo cấu hình API trường. `OPENAI_BASE_URL` là URL gốc tương thích Chat Completions, ví dụ kết thúc bằng `/v1`.
-
-```powershell
-.\.venv-lab\Scripts\python.exe -m helpdesk.classifier "Đơn TM1001 đang ở đâu?"
-.\.venv-lab\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-`order_id` và `phone` nhận `null` khi thiếu thông tin. Bộ phân loại giữ số điện thoại dưới dạng chuỗi và cho model sửa tối đa hai lần nếu phản hồi sai schema. Task 2 kết thúc sau khi trả JSON phân loại. Tra cứu dữ liệu đơn và tồn kho thuộc Task 3.
-
-## Chạy hai tool tra cứu · Task 3
-
-Trạm Máy có 20 đơn hàng và 10 mẫu máy giả lập trong [`data/orders.json`](data/orders.json) và [`data/inventory.json`](data/inventory.json).
-
-| Tool | Tham số | Dữ liệu trả về |
-| --- | --- | --- |
-| `track_order` | `order_id`, gồm `TM` và 4 chữ số | Mã đơn, trạng thái và ngày giao dự kiến. Ngày dự kiến là `null` nếu chưa có. |
-| `check_stock` | `sku`, gồm `LT` hoặc `PC` và 2 chữ số | SKU, tên mẫu máy và số lượng còn trong kho. Số lượng `0` nghĩa là đã hết hàng. |
-
-Dùng `.venv-lab` đã cài thư viện ở Task 2 để gọi tool trực tiếp. Các lệnh này chạy offline, không cần cấu hình API.
-
-```powershell
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools track_order TM1001
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools check_stock LT01
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.tools check_stock LT02
-```
-
-Kết quả mẫu gồm `TM1001` đang giao (`in_transit`) với ngày dự kiến `2026-12-16`, `LT01` còn 4 chiếc và `LT02` còn 0 chiếc. Kết quả thành công có `ok: true` và `data`. Nhập `TM9999` để thử `NOT_FOUND` hoặc `TM12` để thử `INVALID_INPUT`. Khi có lỗi, tool trả `ok: false`, mã `error` và gợi ý `hint`. Mã `DATA_ERROR` báo dữ liệu mẫu có sự cố.
-
-Chạy riêng bộ test cho hai tool bằng lệnh sau.
-
-```powershell
-.\.venv-lab\Scripts\python.exe -m unittest discover -s tests -p "test_tools.py" -v
-```
-
-## Chạy vòng lặp SAL · Task 4
-
-SAL dùng mẫu vòng lặp gọi model → gọi tool → gửi kết quả về model từ `s1_03_agent_loop.py` ở slide Buổi 1 trang 63. Điều kiện dừng khi lặp lấy từ `s1_04_stop_conditions.py` ở trang 75.
-
-Mỗi câu có tối đa **8 lần gọi model** mặc định, kể cả phân loại và lần sửa JSON. SAL chỉ cho gọi tool phù hợp với ý định và đúng mã trong câu khách gửi. Nếu model đề xuất cùng tool với cùng tham số đã chuẩn hóa lần thứ **3**, SAL dừng trước khi thực thi lần đó. Khi trả lời, SAL lấy trạng thái, ngày giao và số lượng từ kết quả tra cứu đã kiểm tra.
-
-### Chạy offline
-
-```powershell
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo order --trace
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo stock --trace
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo missing-order --trace
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo loop --trace
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli --demo order --budget 2 --trace
-```
-
-| Kịch bản | Kết quả kỳ vọng |
+| Nút | Cách dùng |
 | --- | --- |
-| `order` | Tra `TM1001`, trả trạng thái đang giao, dừng `answered` sau 3 bước |
-| `stock` | Báo `LT01` còn 4 chiếc, dừng `answered` sau 3 bước |
-| `missing-order` | Hỏi mã đơn, dừng `needs_input` sau 1 bước |
-| `loop` | Chặn lần gọi tool thứ 3, dừng `loop_detected` sau 4 bước, gồm cả phân loại |
-| `order --budget 2` | Dừng `budget_exhausted` sau 2 bước |
+| **Chạy 3 câu mẫu** | Chạy ba lượt gồm tra đơn TM1001, tra tồn kho LT01 và hỏi lại khi thiếu mã đơn. Kết quả cùng trace được ghi vào [runs/buoi1.txt](runs/buoi1.txt). Nếu Windows chặn ghi file, trang vẫn hiển thị và cho tải kết quả của lượt vừa chạy. |
+| **Chat với SAL** | Nhập câu hỏi hoặc gửi trực tiếp mã như `TM1001`. Bật **Dùng tool** để tra dữ liệu. Nếu mã sai, SAL giải thích định dạng và nhớ loại mã cần tra cho lượt tiếp theo. **Xóa đoạn chat** cũng xóa ngữ cảnh đang chờ trong tab. |
 
-Hai kịch bản dừng bất thường trả mã thoát `1` để script có thể phát hiện. Dùng `--trace` để xem số bước, tool đã thực thi và lý do dừng.
+**Giả lập offline** là chế độ mặc định. Chế độ này dùng quy tắc mẫu để thử vòng lặp và hai tool trên dữ liệu JSON giả lập mà không cần khóa. Để dùng Qwen qua API trường, điền `OPENAI_API_KEY`, `OPENAI_BASE_URL` và `OPENAI_MODEL` trong `.env` theo [.env.example](.env.example), rồi chọn **API trường** ngay trên giao diện.
 
-### Chạy với API trường
-
-Sau khi cấu hình `.env` như ở Task 2, gửi câu hỏi tiếng Việt bằng lệnh sau.
-
-```powershell
-.\.venv-lab\Scripts\python.exe -X utf8 -m helpdesk.cli "Đơn TM1001 đang ở đâu?" --trace
-```
-
-Mặc định, SAL nhận đề xuất gọi tool dưới dạng JSON để dùng được với endpoint Chat Completions hỗ trợ văn bản. Nếu API trường hỗ trợ function calling gốc, chạy cùng lệnh với `--tool-mode native`.
-
-Chạy lại toàn bộ unit test sau khi sửa vòng lặp.
-
-```powershell
-.\.venv-lab\Scripts\python.exe -m unittest discover -s tests -v
-```
+Ô **Log hoạt động** hiện số lượt gọi API, lượt model, số lần thực thi tool và lý do dừng. Ở chế độ offline, số lượt gọi API là **0**. Vòng lặp giới hạn **8 lượt model** mỗi câu, tính cả phân loại và sửa JSON. Nếu cùng tool với cùng tham số đã chuẩn hóa được đề xuất lần thứ ba, SAL dừng trước khi thực thi lần đó.

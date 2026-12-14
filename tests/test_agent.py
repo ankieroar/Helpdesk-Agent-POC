@@ -17,6 +17,42 @@ def tool_request(order_id="TM1001", call_id="call-1"):
 
 
 class AgentLoopTests(unittest.TestCase):
+    def test_introduces_itself_without_calling_model_or_tool(self):
+        chat = Mock()
+        result = run_agent("bạn là ai", chat)
+        self.assertEqual((result.stop_reason, result.steps), ("answered", 0))
+        self.assertIn("SAL, trợ lý của Trạm Máy", result.answer)
+        chat.assert_not_called()
+
+    def test_uses_known_intent_when_model_returns_unknown(self):
+        chat = Mock(side_effect=[
+            classification("unknown"), tool_request(), ModelReply("Đã kiểm tra."),
+        ])
+        result = run_agent("tra đơn TM1001 giúp", chat)
+        self.assertEqual(result.stop_reason, "answered")
+        self.assertEqual(result.intent.intent, "order_status")
+        self.assertIn("đang giao", result.answer)
+
+    def test_bare_order_code_goes_directly_to_lookup(self):
+        chat = Mock(side_effect=[tool_request(), ModelReply("Đã kiểm tra.")])
+        result = run_agent("tm1001", chat)
+        self.assertEqual((result.stop_reason, result.steps), ("answered", 2))
+        self.assertEqual(result.intent.order_id, "TM1001")
+        self.assertIn("đang giao", result.answer)
+        self.assertEqual(chat.call_args_list[0].args[1][0]["function"]["name"], "track_order")
+
+    def test_keeps_lookup_kind_for_corrections_without_querying_an_invalid_code(self):
+        chat = Mock()
+        first = run_agent("tra đơn abc1222 giúp", chat)
+        self.assertEqual((first.stop_reason, first.pending_lookup), ("invalid_code", "order_status"))
+        self.assertIn("ABC1222", first.answer)
+        follow_up = run_agent("đã nói là tra rồi mà", chat, pending_lookup=first.pending_lookup)
+        self.assertEqual((follow_up.stop_reason, follow_up.pending_lookup), ("needs_input", "order_status"))
+        correction = run_agent("mã là abc1222", chat, pending_lookup=follow_up.pending_lookup)
+        self.assertEqual((correction.stop_reason, correction.pending_lookup), ("invalid_code", "order_status"))
+        self.assertIn("TM1001", correction.answer)
+        chat.assert_not_called()
+
     def test_passes_tool_observation_and_verifies_final_answer(self):
         chat = Mock(side_effect=[
             classification(phone="0000000000"),

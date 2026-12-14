@@ -35,6 +35,8 @@ def classify(
         "policy_question: hỏi quy định chung như bảo hành hoặc điều kiện đổi trả.\n"
         "return_request: muốn đổi hoặc trả hàng. refund_request: muốn hoàn tiền.\n"
         "unknown: câu ngoài phạm vi hoặc chưa rõ ý.\n"
+        "Một mã đơn TM đứng riêng cũng là order_status, một SKU LT hoặc PC đứng riêng là stock_check. "
+        "Câu 'tra đơn ABC1222 giúp' là order_status với order_id null vì mã không hợp lệ.\n"
         "Trích mã đơn TM và 4 chữ số, và số điện thoại 10 chữ số bắt đầu bằng 0, "
         "nếu chúng xuất hiện trong câu hỏi. Dùng null cho trường thiếu hoặc không rõ. "
         "Trả cả ba khóa. Trả duy nhất một JSON theo schema, không dùng khối Markdown.\n"

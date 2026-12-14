@@ -12,7 +12,8 @@ from pydantic import ValidationError
 from .classifier import ClassificationError, classify
 from .model import Chat, Message, ModelProtocolError, ModelReply
 from .schemas import PHONE_PATTERN, IntentResult
-from .tools import SKU_PATTERN, TOOL_SCHEMAS, TOOLS, CheckStockArgs, TrackOrderArgs
+from .tools import TOOL_SCHEMAS, TOOLS, CheckStockArgs, TrackOrderArgs
+from .utterance import LookupIntent, code_candidates, infer_intent, is_code_reply, is_introduction, lookup_codes
 
 DEFAULT_BUDGET = 8
 REPEAT_LIMIT = 3
@@ -30,6 +31,11 @@ HANDOFFS = {
     "refund_request": "Bạn hãy liên hệ nhân viên Trạm Máy để được xem xét yêu cầu hoàn tiền.",
 }
 
+CODE_FORMAT = {
+    "order_status": "Mã đơn gồm TM và 4 chữ số, ví dụ TM1001.",
+    "stock_check": "Mã sản phẩm gồm LT hoặc PC và 2 chữ số, ví dụ LT01.",
+}
+
 
 @dataclass(frozen=True)
 class AgentResult:
@@ -38,6 +44,7 @@ class AgentResult:
     steps: int
     stop_reason: str
     trace: list[dict[str, Any]]
+    pending_lookup: LookupIntent | None = None
 
 
 class _BudgetExhausted(Exception):
@@ -68,6 +75,8 @@ def run_agent(
     *,
     budget: int = DEFAULT_BUDGET,
     repeat_limit: int | None = REPEAT_LIMIT,
+    use_tools: bool = True,
+    pending_lookup: LookupIntent | None = None,
 ) -> AgentResult:
     if budget < 1:
         raise ValueError("Ngân sách bước phải ít nhất là 1.")
@@ -79,9 +88,9 @@ def run_agent(
     steps = 0
     intent = None
 
-    def stop(reason: str, answer: str) -> AgentResult:
+    def stop(reason: str, answer: str, next_lookup: LookupIntent | None = None) -> AgentResult:
         trace.append({"step": steps, "event": "stop", "stop_reason": reason})
-        return AgentResult(answer, intent, steps, reason, trace)
+        return AgentResult(answer, intent, steps, reason, trace, next_lookup)
 
     def ask_model(
         messages: list[Message], tools: list[dict[str, Any]] | None, phase: str
@@ -101,25 +110,57 @@ def run_agent(
         return reply.content if not reply.tool_calls else ""
 
     if not question.strip():
-        return stop("needs_input", "Bạn muốn tra đơn hàng hay kiểm tra tồn kho?")
+        return stop("needs_input", "Bạn muốn tra đơn hàng hay kiểm tra tồn kho?", pending_lookup)
+
+    hint = infer_intent(question, pending_lookup)
+    if hint == "unknown" and is_introduction(question):
+        return stop(
+            "answered",
+            "Mình là SAL, trợ lý của Trạm Máy. Mình có thể tra đơn hàng, kiểm tra tồn kho "
+            "và hướng dẫn bạn liên hệ nhân viên về bảo hành, đổi trả hoặc hoàn tiền.",
+            pending_lookup,
+        )
 
     try:
-        intent = classify(question, classify_message)
+        hint_codes = lookup_codes(question, hint) if hint in ("order_status", "stock_check") else ()
+        candidates = code_candidates(question)
+        if hint in ("order_status", "stock_check") and not hint_codes and candidates:
+            intent = IntentResult(intent=hint, order_id=None, phone=None)
+            code = candidates[0]
+            return stop("invalid_code", f"Mã {code} chưa đúng định dạng. {CODE_FORMAT[hint]}", hint)
+
+        if hint in ("order_status", "stock_check") and pending_lookup == hint and not hint_codes:
+            intent = IntentResult(intent=hint, order_id=None, phone=None)
+            return stop("needs_input", f"Mình đang chờ mã để tra giúp bạn. {CODE_FORMAT[hint]}", hint)
+
+        if len(hint_codes) == 1 and is_code_reply(question, hint_codes[0]):
+            order_id = hint_codes[0] if hint == "order_status" else None
+            intent = IntentResult(intent=hint, order_id=order_id, phone=None)
+        else:
+            intent = classify(question, classify_message)
+            if intent.intent == "unknown" and hint in ("order_status", "stock_check"):
+                intent = intent.model_copy(update={"intent": hint})
+
         if intent.intent in HANDOFFS:
             return stop("human_handoff", HANDOFFS[intent.intent])
         if intent.intent == "unknown":
-            return stop("needs_input", "Bạn muốn tra đơn hàng hay kiểm tra tồn kho?")
+            return stop("needs_input", "Bạn muốn tra đơn hàng hay kiểm tra tồn kho?", pending_lookup)
+        if not use_tools:
+            topic = "đơn hàng" if intent.intent == "order_status" else "tồn kho"
+            return stop(
+                "tools_disabled", f"SAL đã nhận ra bạn muốn tra {topic}. Bật Dùng tool để SAL tra dữ liệu.", intent.intent
+            )
 
         if intent.intent == "order_status":
             code = intent.order_id
-            if code is None:
-                return stop("needs_input", "Bạn gửi giúp mã đơn, ví dụ TM1001.")
+            if code not in lookup_codes(question, "order_status"):
+                return stop("needs_input", "Bạn gửi giúp mã đơn, ví dụ TM1001.", "order_status")
             tool, field, arguments_model = "track_order", "order_id", TrackOrderArgs
         else:
-            skus = set(re.findall(rf"\b{SKU_PATTERN}\b", question.upper()))
+            skus = lookup_codes(question, "stock_check")
             if len(skus) != 1:
-                return stop("needs_input", "Bạn cho SAL một SKU cần tra, ví dụ LT01.")
-            code = skus.pop()
+                return stop("needs_input", "Bạn cho SAL một SKU cần tra, ví dụ LT01.", "stock_check")
+            code = skus[0]
             tool, field, arguments_model = "check_stock", "sku", CheckStockArgs
 
         messages = [
@@ -143,7 +184,8 @@ def run_agent(
                 if observation is None or not reply.content.strip():
                     raise ModelProtocolError("final_without_verified_lookup")
                 reason, answer = _verified_answer(tool, code, observation)
-                return stop(reason, answer)
+                next_lookup = intent.intent if reason == "not_found" else None
+                return stop(reason, answer, next_lookup)
 
             if len(reply.tool_calls) != 1:
                 raise ModelProtocolError("multiple_tool_calls")
